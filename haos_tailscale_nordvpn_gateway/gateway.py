@@ -333,11 +333,14 @@ def diagnose_nftables():
         LOG.warning("Read-only nftables inspection returned an empty ruleset.")
         return
 
-    LOG.info("Read-only nftables ruleset follows (%d lines; maximum 120 shown):", len(lines))
-    for line in lines[:120]:
+    # Keep the diagnostic useful without allowing an unexpectedly huge ruleset
+    # to flood the Home Assistant add-on log.
+    max_lines = 400
+    LOG.info("Read-only nftables ruleset follows (%d lines; maximum %d shown):", len(lines), max_lines)
+    for line in lines[:max_lines]:
         LOG.info("nft: %s", line)
-    if len(lines) > 120:
-        LOG.info("nft: output truncated; %d additional lines omitted.", len(lines) - 120)
+    if len(lines) > max_lines:
+        LOG.info("nft: output truncated; %d additional lines omitted.", len(lines) - max_lines)
 
 
 def advertise_exit_node(sock):
