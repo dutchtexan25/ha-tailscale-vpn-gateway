@@ -284,6 +284,31 @@ def start_tailscale():
     return daemon, sock
 
 
+def diagnose_forwarding(daemon):
+    """Log forwarding sysctls and verify tailscaled shares this network namespace."""
+    for label, path in (
+        ("IPv4", "/proc/sys/net/ipv4/ip_forward"),
+        ("IPv6", "/proc/sys/net/ipv6/conf/all/forwarding"),
+    ):
+        try:
+            value = Path(path).read_text(encoding="ascii").strip()
+        except OSError as exc:
+            value = f"unavailable ({exc})"
+        LOG.info("Gateway-container %s forwarding: %s", label, value)
+
+    try:
+        gateway_ns = os.readlink("/proc/self/ns/net")
+        tailscaled_ns = os.readlink(f"/proc/{daemon.pid}/ns/net")
+        LOG.info("Gateway process network namespace: %s", gateway_ns)
+        LOG.info("tailscaled process network namespace: %s", tailscaled_ns)
+        LOG.info(
+            "Gateway and tailscaled share network namespace: %s",
+            gateway_ns == tailscaled_ns,
+        )
+    except OSError as exc:
+        LOG.warning("Could not compare gateway/tailscaled network namespaces: %s", exc)
+
+
 def diagnose_nftables():
     """Log a bounded, read-only snapshot of this container's nftables ruleset."""
     try:
@@ -338,6 +363,7 @@ def main():
     # in install_gateway_rules(); failure to install that rule aborts advertising.
     connect_vpn()
     daemon, sock = start_tailscale()
+    diagnose_forwarding(daemon)
     if ADVERTISE_EXIT_NODE:
         advertise_exit_node(sock)
     else:
