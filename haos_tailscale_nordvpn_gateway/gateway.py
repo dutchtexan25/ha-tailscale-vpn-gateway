@@ -285,16 +285,38 @@ def start_tailscale():
 
 
 def diagnose_forwarding(daemon):
-    """Log forwarding sysctls and verify tailscaled shares this network namespace."""
-    for label, path in (
-        ("IPv4", "/proc/sys/net/ipv4/ip_forward"),
-        ("IPv6", "/proc/sys/net/ipv6/conf/all/forwarding"),
-    ):
+    """Log global and per-interface forwarding sysctls and compare namespaces."""
+    sysctl_paths = (
+        ("IPv4 ip_forward", "/proc/sys/net/ipv4/ip_forward"),
+        ("IPv4 conf/all/forwarding", "/proc/sys/net/ipv4/conf/all/forwarding"),
+        ("IPv4 conf/default/forwarding", "/proc/sys/net/ipv4/conf/default/forwarding"),
+        ("IPv6 conf/all/forwarding", "/proc/sys/net/ipv6/conf/all/forwarding"),
+        ("IPv6 conf/default/forwarding", "/proc/sys/net/ipv6/conf/default/forwarding"),
+    )
+    for label, path in sysctl_paths:
         try:
             value = Path(path).read_text(encoding="ascii").strip()
         except OSError as exc:
             value = f"unavailable ({exc})"
-        LOG.info("Gateway-container %s forwarding: %s", label, value)
+        LOG.info("Gateway-container %s: %s", label, value)
+
+    try:
+        interfaces = sorted(item.name for item in Path("/sys/class/net").iterdir())
+    except OSError as exc:
+        interfaces = []
+        LOG.warning("Could not enumerate network interfaces for forwarding diagnostics: %s", exc)
+
+    for interface in interfaces:
+        for family in ("ipv4", "ipv6"):
+            path = f"/proc/sys/net/{family}/conf/{interface}/forwarding"
+            try:
+                value = Path(path).read_text(encoding="ascii").strip()
+            except OSError as exc:
+                value = f"unavailable ({exc})"
+            LOG.info(
+                "Gateway-container %s interface %s forwarding: %s",
+                family.upper(), interface, value,
+            )
 
     try:
         gateway_ns = os.readlink("/proc/self/ns/net")
