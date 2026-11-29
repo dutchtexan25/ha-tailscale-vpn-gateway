@@ -285,7 +285,7 @@ def start_tailscale():
 
 
 def diagnose_forwarding(daemon):
-    """Log global and per-interface forwarding sysctls and compare namespaces."""
+    """Log forwarding sysctls from both process views and compare namespaces."""
     sysctl_paths = (
         ("IPv4 ip_forward", "/proc/sys/net/ipv4/ip_forward"),
         ("IPv4 conf/all/forwarding", "/proc/sys/net/ipv4/conf/all/forwarding"),
@@ -293,12 +293,15 @@ def diagnose_forwarding(daemon):
         ("IPv6 conf/all/forwarding", "/proc/sys/net/ipv6/conf/all/forwarding"),
         ("IPv6 conf/default/forwarding", "/proc/sys/net/ipv6/conf/default/forwarding"),
     )
-    for label, path in sysctl_paths:
+
+    def read_value(path):
         try:
-            value = Path(path).read_text(encoding="ascii").strip()
+            return Path(path).read_text(encoding="ascii").strip()
         except OSError as exc:
-            value = f"unavailable ({exc})"
-        LOG.info("Gateway-container %s: %s", label, value)
+            return f"unavailable ({exc})"
+
+    for label, path in sysctl_paths:
+        LOG.info("Gateway-container %s: %s", label, read_value(path))
 
     try:
         interfaces = sorted(item.name for item in Path("/sys/class/net").iterdir())
@@ -309,13 +312,9 @@ def diagnose_forwarding(daemon):
     for interface in interfaces:
         for family in ("ipv4", "ipv6"):
             path = f"/proc/sys/net/{family}/conf/{interface}/forwarding"
-            try:
-                value = Path(path).read_text(encoding="ascii").strip()
-            except OSError as exc:
-                value = f"unavailable ({exc})"
             LOG.info(
                 "Gateway-container %s interface %s forwarding: %s",
-                family.upper(), interface, value,
+                family.upper(), interface, read_value(path),
             )
 
     try:
@@ -327,8 +326,24 @@ def diagnose_forwarding(daemon):
             "Gateway and tailscaled share network namespace: %s",
             gateway_ns == tailscaled_ns,
         )
+
+        # Read through tailscaled's /proc/<pid>/root view as a cross-check.
+        # This does not change any sysctl; it confirms the values visible via
+        # the daemon's process root and makes permission/mount discrepancies
+        # visible in the startup log.
+        for label, path in sysctl_paths:
+            daemon_path = f"/proc/{daemon.pid}/root{path}"
+            LOG.info("tailscaled process view %s: %s", label, read_value(daemon_path))
+        for interface in interfaces:
+            for family in ("ipv4", "ipv6"):
+                path = f"/proc/sys/net/{family}/conf/{interface}/forwarding"
+                daemon_path = f"/proc/{daemon.pid}/root{path}"
+                LOG.info(
+                    "tailscaled process view %s interface %s forwarding: %s",
+                    family.upper(), interface, read_value(daemon_path),
+                )
     except OSError as exc:
-        LOG.warning("Could not compare gateway/tailscaled network namespaces: %s", exc)
+        LOG.warning("Could not compare gateway/tailscaled process views: %s", exc)
 
 
 def diagnose_nftables():
